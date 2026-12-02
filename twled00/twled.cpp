@@ -151,6 +151,7 @@ void TWLED::loop()
     rolloverMillis++;
     lastMqttReconnectAttempt = 0;
     ntpLastSyncTime = NTP_NEVER;  // force new NTP query
+    ntpPacketSentTime = NTP_NEVER;
     strip.restartRuntime();
   }
   if (millis() - lastMqttReconnectAttempt > 30000 || lastMqttReconnectAttempt == 0) { // lastMqttReconnectAttempt==0 forces immediate broadcast
@@ -768,8 +769,12 @@ void TWLED::initInterfaces()
     if (udpConnected && udpPort2 != udpPort && udpPort2 != udpRgbPort)
       udp2Connected = notifier2Udp.begin(udpPort2);
   }
-  if (ntpEnabled)
+  if (ntpEnabled) {
     ntpConnected = ntpUdp.begin(ntpLocalPort);
+    if (toki.getTimeSource() < TOKI_TS_NTP) {
+      requestNTPSync(true);
+    }
+  }
 
   e131.begin(e131Multicast, e131Port, e131Universe, E131_MAX_UNIVERSE_COUNT);
   ddp.begin(false, DDP_DEFAULT_PORT);
