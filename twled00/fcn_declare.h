@@ -193,6 +193,7 @@ void publishMqtt();
 //ntp.cpp
 void handleTime();
 void handleNetworkTime();
+void requestNTPSync(bool force = false);
 void sendNTPPacket();
 bool checkNTPResponse();
 void updateLocalTime();

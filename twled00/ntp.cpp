@@ -182,35 +182,67 @@ void handleTime() {
   }
 }
 
+static uint8_t ntpRetryCount = 0;
+
+void requestNTPSync(bool force)
+{
+  if (!ntpEnabled) return;
+  ntpLastSyncTime = NTP_NEVER;
+  ntpRetryCount = 0;
+  if (force || (ntpPacketSentTime != NTP_NEVER && millis() - ntpPacketSentTime > 2000UL)) {
+    ntpPacketSentTime = NTP_NEVER;
+  }
+}
+
 void handleNetworkTime()
 {
-  if (ntpEnabled && ntpConnected && millis() - ntpLastSyncTime > (1000*NTP_SYNC_INTERVAL) && TWLED_CONNECTED)
+  if (!ntpEnabled || !TWLED_CONNECTED || !interfacesInited) return;
+
+  bool needsSync = (ntpLastSyncTime == NTP_NEVER) || (millis() - ntpLastSyncTime > (1000UL * NTP_SYNC_INTERVAL));
+  if (needsSync)
   {
-    if (millis() - ntpPacketSentTime > 10000)
+    unsigned long retryInterval = (ntpRetryCount < 4) ? 5000UL : ((ntpRetryCount < 7) ? 30000UL : 300000UL);
+    if (ntpPacketSentTime == NTP_NEVER || millis() - ntpPacketSentTime > retryInterval)
     {
-      #ifdef ARDUINO_ARCH_ESP32   // I had problems using udp.flush() on 8266
-      while (ntpUdp.parsePacket() > 0) ntpUdp.flush(); // flush any existing packets
-      #endif
-      sendNTPPacket();
+      if (!ntpConnected) {
+        ntpConnected = ntpUdp.begin(ntpLocalPort);
+      }
+      if (ntpConnected) {
+        #ifdef ARDUINO_ARCH_ESP32   // I had problems using udp.flush() on 8266
+        while (ntpUdp.parsePacket() > 0) ntpUdp.flush(); // flush any existing packets
+        #endif
+        sendNTPPacket();
+      }
+      if (ntpRetryCount < 10) ntpRetryCount++;
       ntpPacketSentTime = millis();
+      if (ntpPacketSentTime == NTP_NEVER) ntpPacketSentTime--;
     }
-    if (checkNTPResponse())
+    if (ntpConnected && checkNTPResponse())
     {
       ntpLastSyncTime = millis();
+      if (ntpLastSyncTime == NTP_NEVER) ntpLastSyncTime--;
+      ntpRetryCount = 0;
     }
   }
 }
 
 void sendNTPPacket()
 {
-  if (!ntpServerIP.fromString(ntpServerName)) //see if server is IP or domain
+  const char* serverName = (ntpServerName[0] != '\0') ? ntpServerName : TWLED_NTP_SERVER;
+  if (!ntpServerIP.fromString(serverName)) //see if server is IP or domain
   {
+    int res;
     #ifdef ESP8266
-    WiFi.hostByName(ntpServerName, ntpServerIP, 750);
+    res = WiFi.hostByName(serverName, ntpServerIP, 750);
     #else
-    WiFi.hostByName(ntpServerName, ntpServerIP);
+    res = WiFi.hostByName(serverName, ntpServerIP);
     #endif
+    if (res != 1) {
+      DEBUG_PRINTLN(F("NTP DNS lookup failed"));
+      return;
+    }
   }
+  if (ntpServerIP == IPAddress()) return;
 
   DEBUG_PRINTLN(F("send NTP"));
   byte pbuf[NTP_PACKET_SIZE];
@@ -261,6 +293,9 @@ bool checkNTPResponse()
   DEBUG_PRINTF_P(PSTR("NTP recv, l=%d\n"), cb);
   byte pbuf[NTP_PACKET_SIZE];
   ntpUdp.read(pbuf, NTP_PACKET_SIZE); // read the packet into the buffer
+  #ifdef ARDUINO_ARCH_ESP32
+  if (cb > NTP_PACKET_SIZE) ntpUdp.flush(); // discard any NTPv4 extension bytes
+  #endif
   if (!isValidNtpResponse(pbuf)) return false;  // verify we have a valid response to client
 
   Toki::Time arrived  = toki.fromNTP(pbuf + 32);
@@ -268,7 +303,8 @@ bool checkNTPResponse()
   if (departed.sec == 0) return false;
   //basic half roundtrip estimation
   uint32_t serverDelay = toki.msDifference(arrived, departed);
-  uint32_t offset = (ntpPacketReceivedTime - ntpPacketSentTime - serverDelay) >> 1;
+  uint32_t roundtrip = (ntpPacketSentTime != NTP_NEVER) ? (ntpPacketReceivedTime - ntpPacketSentTime) : 0;
+  uint32_t offset = (roundtrip > serverDelay && roundtrip < 10000U) ? ((roundtrip - serverDelay) >> 1) : 0;
   #ifdef TWLED_DEBUG_NTP
   //the time the packet departed the NTP server
   toki.printTime(departed);
@@ -290,16 +326,17 @@ bool checkNTPResponse()
   Serial.println(serverDelay);
   #endif
 
-  if (countdownTime - toki.second() > 0) countdownOverTriggered = false;
+  if (countdownTime > toki.second()) countdownOverTriggered = false;
   // if time changed re-calculate sunrise/sunset
   updateLocalTime();
   calculateSunriseAndSunset();
+  if (!interfaceUpdateCallMode) interfaceUpdateCallMode = CALL_MODE_WS_SEND;
   return true;
 }
 
 void updateLocalTime()
 {
-  if (currentTimezone != tzCurrent) updateTimezone();
+  if (tz == nullptr || currentTimezone != tzCurrent) updateTimezone();
   unsigned long tmc = toki.second()+ utcOffsetSecs;
   localTime = tz->toLocal(tmc);
 }
@@ -323,9 +360,9 @@ void getTimeString(char* out)
 
 void setCountdown()
 {
-  if (currentTimezone != tzCurrent) updateTimezone();
+  if (tz == nullptr || currentTimezone != tzCurrent) updateTimezone();
   countdownTime = tz->toUTC(getUnixTime(countdownHour, countdownMin, countdownSec, countdownDay, countdownMonth, countdownYear));
-  if (countdownTime - toki.second() > 0) countdownOverTriggered = false;
+  if (countdownTime > toki.second()) countdownOverTriggered = false;
 }
 
 //returns true if countdown just over
@@ -543,6 +580,7 @@ void calculateSunriseAndSunset() {
 //time from JSON and HTTP API
 void setTimeFromAPI(uint32_t timein) {
   if (timein == 0 || timein == UINT32_MAX) return;
+  if (ntpEnabled && toki.getTimeSource() >= TOKI_TS_NTP) return; // NTP is authoritative when synced
   uint32_t prev = toki.second();
   //only apply if more accurate or there is a significant difference to the "more accurate" time source
   uint32_t diff = (timein > prev) ? timein - prev : prev - timein;
