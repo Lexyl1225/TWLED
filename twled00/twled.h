@@ -325,7 +325,10 @@ TWLED_GLOBAL bool rlyOpenDrain _INIT(RLYODRAIN);
   constexpr uint8_t hardwareTX = 1;
 #endif
 
-TWLED_GLOBAL char ntpServerName[33] _INIT("0.wled.pool.ntp.org");   // NTP server to use
+#ifndef TWLED_NTP_SERVER
+  #define TWLED_NTP_SERVER "pool.ntp.org"
+#endif
+TWLED_GLOBAL char ntpServerName[33] _INIT(TWLED_NTP_SERVER);   // NTP server to use
 
 // WiFi CONFIG (all these can be changed via web UI, no need to set them here)
 TWLED_GLOBAL std::vector<WiFiConfig> multiWiFi;
@@ -541,7 +544,7 @@ TWLED_GLOBAL char last_signal_src[13] _INIT("");     // last seen ESP-NOW sender
 
 // Time CONFIG
 #ifndef TWLED_NTP_ENABLED
-  #define TWLED_NTP_ENABLED false
+  #define TWLED_NTP_ENABLED true
 #endif
 #ifndef TWLED_TIMEZONE
   #define TWLED_TIMEZONE 0
@@ -845,7 +848,7 @@ TWLED_GLOBAL DNSServer dnsServer;
 #ifndef TWLED_LON
   #define TWLED_LON 0.0f
 #endif
-#define NTP_NEVER 999000000L
+#define NTP_NEVER 999000000UL
 TWLED_GLOBAL bool ntpConnected _INIT(false);
 TWLED_GLOBAL time_t localTime _INIT(0);
 TWLED_GLOBAL unsigned long ntpLastSyncTime _INIT(NTP_NEVER);
