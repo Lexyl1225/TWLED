@@ -44,8 +44,8 @@ void getStringFromJson(char* dest, const char* src, size_t len) {
 
 bool deserializeConfig(JsonObject doc, bool fromFS) {
   bool needsSave = false;
-  //int rev_major = doc["rev"][0]; // 1
-  //int rev_minor = doc["rev"][1]; // 0
+  int rev_major = doc["rev"][0] | 0; // 1
+  int rev_minor = doc["rev"][1] | 0; // 1
 
   //long vid = doc[F("vid")]; // 2010020
 
@@ -652,9 +652,24 @@ bool deserializeConfig(JsonObject doc, bool fromFS) {
     CJSON(hueIP[i], if_hue_ip[i]);
 #endif
 
+  bool prevNtpEnabled = ntpEnabled;
+  char prevNtpServer[33];
+  strlcpy(prevNtpServer, ntpServerName, 33);
   JsonObject if_ntp = interfaces[F("ntp")];
   CJSON(ntpEnabled, if_ntp["en"]);
-  getStringFromJson(ntpServerName, if_ntp[F("host")], 33); // "1.wled.pool.ntp.org"
+  getStringFromJson(ntpServerName, if_ntp[F("host")], 33); // "pool.ntp.org"
+  if (ntpServerName[0] == '\0') strlcpy(ntpServerName, TWLED_NTP_SERVER, 33);
+  if (fromFS && rev_major == 1 && rev_minor < 1) {
+    ntpEnabled = TWLED_NTP_ENABLED;
+    needsSave = true;
+  } else if (!fromFS && (ntpEnabled != prevNtpEnabled || strcmp(ntpServerName, prevNtpServer) != 0)) {
+    if (ntpEnabled) {
+      requestNTPSync(true);
+    } else if (ntpConnected) {
+      ntpUdp.stop();
+      ntpConnected = false;
+    }
+  }
   CJSON(currentTimezone, if_ntp[F("tz")]);
   CJSON(utcOffsetSecs, if_ntp[F("offset")]);
   CJSON(useAMPM, if_ntp[F("ampm")]);
@@ -753,7 +768,7 @@ bool deserializeConfig(JsonObject doc, bool fromFS) {
   DEBUG_PRINTLN(F("Starting usermod config."));
   JsonObject usermods_settings = doc["um"];
   if (!usermods_settings.isNull()) {
-    needsSave = !UsermodManager::readFromConfig(usermods_settings);
+    needsSave |= !UsermodManager::readFromConfig(usermods_settings);
   }
 
   if (fromFS) return needsSave;
@@ -839,7 +854,7 @@ void serializeConfigToFS() {
 void serializeConfig(JsonObject root) {
   JsonArray rev = root.createNestedArray("rev");
   rev.add(1); //major settings revision
-  rev.add(0); //minor settings revision
+  rev.add(1); //minor settings revision
 
   root[F("vid")] = VERSION;
 
