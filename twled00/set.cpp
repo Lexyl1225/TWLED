@@ -496,13 +496,19 @@ void handleSettingsSet(AsyncWebServerRequest *request, byte subPage)
   {
     ntpEnabled = request->hasArg(F("NT"));
     strlcpy(ntpServerName, request->arg(F("NS")).c_str(), 33);
+    if (ntpServerName[0] == '\0') strlcpy(ntpServerName, TWLED_NTP_SERVER, 33);
     useAMPM = !request->hasArg(F("CF"));
     currentTimezone = request->arg(F("TZ")).toInt();
     utcOffsetSecs = request->arg(F("UO")).toInt();
 
     //start ntp if not already connected
-    if (ntpEnabled && TWLED_CONNECTED && !ntpConnected) ntpConnected = ntpUdp.begin(ntpLocalPort);
-    ntpLastSyncTime = NTP_NEVER; // force new NTP query
+    if (ntpEnabled) {
+      if (TWLED_CONNECTED && !ntpConnected) ntpConnected = ntpUdp.begin(ntpLocalPort);
+      requestNTPSync(true); // force new NTP query
+    } else if (ntpConnected) {
+      ntpUdp.stop();
+      ntpConnected = false;
+    }
 
     longitude = request->arg(F("LN")).toFloat();
     latitude = request->arg(F("LT")).toFloat();
