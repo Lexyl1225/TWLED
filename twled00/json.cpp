@@ -1210,6 +1210,9 @@ void serveJson(AsyncWebServerRequest* request)
     case json_target::state:
       serializeState(lDoc); break;
     case json_target::info:
+      if (request->method() == HTTP_GET && ntpEnabled && TWLED_CONNECTED && toki.getTimeSource() < TOKI_TS_NTP) {
+        requestNTPSync();
+      }
       serializeInfo(lDoc); break;
     case json_target::nodes:
       serializeNodes(lDoc); break;
@@ -1227,6 +1230,9 @@ void serveJson(AsyncWebServerRequest* request)
       serializePins(lDoc); break;
     case json_target::state_info:
     case json_target::all:
+      if (request->method() == HTTP_GET && ntpEnabled && TWLED_CONNECTED && toki.getTimeSource() < TOKI_TS_NTP) {
+        requestNTPSync();
+      }
       JsonObject state = lDoc.createNestedObject("state");
       serializeState(state);
       JsonObject info = lDoc.createNestedObject("info");

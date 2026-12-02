@@ -56,6 +56,9 @@ void wsEvent(AsyncWebSocket * server, AsyncWebSocketClient * client, AwsEventTyp
         if (root["v"] && root.size() == 1) {
           //if the received value is just "{"v":true}", send only to this client
           verboseResponse = true;
+          if (ntpEnabled && TWLED_CONNECTED && toki.getTimeSource() < TOKI_TS_NTP) {
+            requestNTPSync();
+          }
         } else if (root.containsKey("lv")) {
           wsLiveClientId = root["lv"] ? client->id() : 0;
         } else {
